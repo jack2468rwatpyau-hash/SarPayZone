@@ -1,0 +1,16 @@
+name = "sarpayzone-api"
+main = "src/index.js"
+compatibility_date = "2026-11-25"
+
+[vars]
+APP_ENV = "staging"
+ASSET_PUBLIC_BASE_URL = ""
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sarpayzone-production"
+database_id = "5bb4d80f-4408-4494-a5cd-01e6420c6916"
+
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "sarpayzone-assets-production"
