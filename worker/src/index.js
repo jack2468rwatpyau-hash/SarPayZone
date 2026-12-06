@@ -38,7 +38,7 @@ const getCodeFromRequest = async (request) => {
   if (headerCode) return headerCode.trim();
   try {
     const body = await request.json();
-    return String(body?.code || '').trim();
+    return String(body?.code || body?.password_code || '').trim();
   } catch {
     return '';
   }
@@ -158,6 +158,31 @@ async function handle(request, env) {
     });
   }
 
+  if (request.method === 'GET' && path === '/api/push/config') {
+    const publicKey = String(env.VAPID_PUBLIC_KEY || '').trim();
+    if (!publicKey) return json({ error: 'Browser notifications are not configured' }, 503);
+    return json({ public_key: publicKey });
+  }
+
+  if (request.method === 'POST' && path === '/api/push/subscribe') {
+    const claims = await accountClaims(request, env);
+    if (!claims) return json({ error: 'Unauthorized' }, 401);
+    const body = await readJson(request);
+    const endpoint = String(body?.endpoint || '').trim();
+    const p256dh = String(body?.keys?.p256dh || '').trim();
+    const auth = String(body?.keys?.auth || '').trim();
+    if (!endpoint.startsWith('https://') || !p256dh || !auth) return json({ error: 'Invalid push subscription' }, 400);
+    const isBuyer = claims.role === 'buyer';
+    await db.execute({
+      sql: `INSERT INTO push_subscriptions (user_id, seller_id, endpoint, keys_p256dh, keys_auth)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, seller_id = excluded.seller_id,
+              keys_p256dh = excluded.keys_p256dh, keys_auth = excluded.keys_auth`,
+      args: [isBuyer ? claimId(claims) : null, isBuyer ? null : claimId(claims), endpoint, p256dh, auth]
+    });
+    return json({ success: true });
+  }
+
   const assetMatch = path.match(/^\/api\/assets\/(.+)$/);
   if (request.method === 'GET' && assetMatch) {
     if (!env.ASSETS || typeof env.ASSETS.get !== 'function') return json({ error: 'R2 storage is not configured' }, 503);
@@ -168,6 +193,23 @@ async function handle(request, env) {
     object.writeHttpMetadata(headers);
     headers.set('etag', object.httpEtag);
     headers.set('cache-control', headers.get('cache-control') || 'public, max-age=31536000, immutable');
+    return new Response(object.body, { headers });
+  }
+
+  const privateAssetMatch = path.match(/^\/api\/private-assets\/(.+)$/);
+  if (request.method === 'GET' && privateAssetMatch) {
+    const claims = await accountClaims(request, env);
+    if (!claims || !env.ASSETS) return json({ error: 'Unauthorized' }, 401);
+    const key = privateAssetMatch[1].split('/').map(decodeURIComponent).join('/');
+    const attached = await db.execute({ sql: 'SELECT buyer_id, seller_id FROM orders WHERE buyer_delivery_proof = ? OR buyer_delivery_proof = ?', args: [key, `/api/private-assets/${key}`] });
+    const authorized = attached.rows.some((row) => claims.role === 'admin' || (claims.role === 'buyer' && Number(row.buyer_id) === claimId(claims)) || (['publisher', 'bookstore', 'commission_store'].includes(claims.role) && Number(row.seller_id) === claimId(claims)));
+    if (!authorized) return json({ error: 'Private asset access denied' }, 403);
+    const object = await env.ASSETS.get(key);
+    if (!object) return json({ error: 'Private asset not found' }, 404);
+    const headers = new Headers();
+    object.writeHttpMetadata(headers);
+    headers.set('cache-control', 'private, no-store');
+    headers.set('x-content-type-options', 'nosniff');
     return new Response(object.body, { headers });
   }
 
@@ -518,13 +560,24 @@ async function handle(request, env) {
     const claims = await buyerClaims(request, env);
     if (!claims) return json({ error: 'Unauthorized' }, 401);
     const orderId = Number(deliveryMatch[1]);
-    const body = await readJson(request);
-    const proof = String(body?.proof || '').trim() || null;
-    const current = await db.execute({ sql: 'SELECT order_status FROM orders WHERE order_id = ? AND buyer_id = ?', args: [orderId, claimId(claims)] });
+    const current = await db.execute({ sql: 'SELECT order_status, order_number FROM orders WHERE order_id = ? AND buyer_id = ?', args: [orderId, claimId(claims)] });
     if (!current.rows.length) return json({ error: 'Order not found' }, 404);
     if (current.rows[0].order_status !== 'delivered') return json({ error: 'Only delivered orders can be confirmed' }, 409);
+    let proof = null;
+    const contentType = request.headers.get('content-type') || '';
+    if (contentType.includes('multipart/form-data')) {
+      const form = await request.formData();
+      const file = form.get('proof');
+      if (file && typeof file.arrayBuffer === 'function') {
+        const uploaded = await putImage(env, file, `private/order-proofs/${current.rows[0].order_number}`, 'delivery-proof');
+        proof = uploaded.key;
+      }
+    } else {
+      const body = await readJson(request);
+      proof = String(body?.proof || '').trim() || null;
+    }
     await db.execute({ sql: "UPDATE orders SET buyer_delivery_confirmed_at = datetime('now'), buyer_delivery_proof = ?, updated_at = datetime('now') WHERE order_id = ? AND buyer_id = ?", args: [proof, orderId, claimId(claims)] });
-    return json({ success: true, order_id: orderId, confirmed: true });
+    return json({ success: true, order_id: orderId, confirmed: true, proof_key: proof });
   }
 
   if (request.method === 'GET' && path === '/api/admin/withdrawals') {
@@ -611,7 +664,20 @@ async function handle(request, env) {
     return json({ success: true, submission_id: submissionId, status: nextStatus });
   }
 
-  if (request.method === 'GET' && path === '/api/orders') {
+  const receiptMatch = path.match(/^\/api\/orders\/(?:buyer\/)?(\d+)\/receipt$/);
+  if (request.method === 'GET' && receiptMatch) {
+    const claims = await accountClaims(request, env);
+    if (!claims) return json({ error: 'Unauthorized' }, 401);
+    const orderId = Number(receiptMatch[1]);
+    const result = await db.execute({ sql: `SELECT o.*, p.title, p.author_name, p.images, s.store_name FROM orders o LEFT JOIN products p ON p.book_id = o.product_id LEFT JOIN sellers s ON s.seller_id = o.seller_id WHERE o.order_id = ?`, args: [orderId] });
+    if (!result.rows.length) return json({ error: 'Order not found' }, 404);
+    const order = result.rows[0];
+    const allowed = claims.role === 'admin' || (claims.role === 'buyer' && Number(order.buyer_id) === claimId(claims)) || (['publisher', 'bookstore', 'commission_store'].includes(claims.role) && Number(order.seller_id) === claimId(claims));
+    if (!allowed) return json({ error: 'Forbidden' }, 403);
+    return json({ receipt: order, verification_code: `SPZ-${order.order_number}` });
+  }
+
+  if (request.method === 'GET' && (path === '/api/orders' || path === '/api/orders/buyer' || path === '/api/orders/seller')) {
     const claims = await accountClaims(request, env);
     if (!claims) return json({ error: 'Unauthorized' }, 401);
     if (claims.role === 'buyer') {
@@ -621,6 +687,32 @@ async function handle(request, env) {
     if (!['publisher', 'bookstore', 'commission_store'].includes(claims.role)) return json({ error: 'Forbidden' }, 403);
     const result = await db.execute({ sql: `SELECT o.*, p.title, p.images, u.name AS buyer_name, u.phone AS buyer_phone FROM orders o LEFT JOIN products p ON p.book_id = o.product_id LEFT JOIN users u ON u.user_id = o.buyer_id WHERE o.seller_id = ? ORDER BY o.created_at DESC, o.order_id DESC LIMIT 100`, args: [claimId(claims)] });
     return json(result.rows);
+  }
+
+  if (request.method === 'GET' && path === '/api/orders/seller/analytics') {
+    const claims = await sellerClaims(request, env, ['publisher', 'bookstore', 'commission_store']);
+    if (!claims) return json({ error: 'Unauthorized' }, 401);
+    const sellerId = claimId(claims);
+    const paidWhere = `o.seller_id = ? AND o.payment_status = 'paid' AND o.order_status != 'cancelled'`;
+    const [daily, weekly, kpis, topProducts, inventory] = await Promise.all([
+      db.execute({ sql: `SELECT date(o.created_at) AS label, SUM(o.total_amount) AS sales FROM orders o WHERE ${paidWhere} AND date(o.created_at) >= date('now','-29 day') GROUP BY date(o.created_at) ORDER BY label`, args: [sellerId] }),
+      db.execute({ sql: `SELECT strftime('%Y-%W', o.created_at) AS label, SUM(o.total_amount) AS sales FROM orders o WHERE ${paidWhere} AND date(o.created_at) >= date('now','-90 day') GROUP BY strftime('%Y-%W', o.created_at) ORDER BY label`, args: [sellerId] }),
+      db.execute({ sql: `SELECT CASE WHEN date(o.created_at) >= date('now','start of month') THEN 'month' WHEN date(o.created_at) >= date('now','-6 day') THEN 'week' ELSE 'today' END AS period, COUNT(*) AS orders, COALESCE(SUM(o.total_amount),0) AS revenue, COALESCE(AVG(o.total_amount),0) AS aov FROM orders o WHERE ${paidWhere} AND date(o.created_at) >= date('now','start of month','-1 month') GROUP BY period`, args: [sellerId] }),
+      db.execute({ sql: `SELECT p.title, SUM(o.quantity) AS quantity FROM orders o LEFT JOIN products p ON p.book_id = o.product_id WHERE ${paidWhere} GROUP BY o.product_id ORDER BY quantity DESC LIMIT 5`, args: [sellerId] }),
+      db.execute({ sql: 'SELECT title, stock_quantity FROM products WHERE seller_id = ? AND is_active = 1 AND stock_quantity <= 5 ORDER BY stock_quantity, title', args: [sellerId] })
+    ]);
+    const periodKpis = { month: {}, week: {}, today: {} };
+    for (const row of kpis.rows) periodKpis[row.period] = { orders: Number(row.orders || 0), revenue: Number(row.revenue || 0), aov: Number(row.aov || 0), conversion_rate: 0, visitors: 0 };
+    return json({ daily: daily.rows.map((row) => ({ ...row, sales: Number(row.sales || 0) })), weekly: weekly.rows.map((row) => ({ ...row, sales: Number(row.sales || 0) })), kpis: periodKpis, top_products: topProducts.rows.map((row) => ({ ...row, quantity: Number(row.quantity || 0) })), inventory: { low_stock: inventory.rows.filter((row) => Number(row.stock_quantity) > 0), out_of_stock: inventory.rows.filter((row) => Number(row.stock_quantity) === 0) } });
+  }
+
+  if (request.method === 'GET' && path === '/api/orders/seller/sales-report') {
+    const claims = await sellerClaims(request, env, ['publisher', 'bookstore', 'commission_store']);
+    if (!claims) return json({ error: 'Unauthorized' }, 401);
+    const from = url.searchParams.get('date_from') || '0000-01-01';
+    const to = url.searchParams.get('date_to') || '9999-12-31';
+    const result = await db.execute({ sql: `SELECT date(o.created_at) AS sale_date, o.order_number, p.title, p.author_name, u.name AS buyer_name, o.quantity, o.total_amount FROM orders o LEFT JOIN products p ON p.book_id = o.product_id LEFT JOIN users u ON u.user_id = o.buyer_id WHERE o.seller_id = ? AND o.payment_status = 'paid' AND o.order_status != 'cancelled' AND date(o.created_at) BETWEEN ? AND ? ORDER BY o.created_at DESC`, args: [claimId(claims), from, to] });
+    return json({ date_from: from, date_to: to, rows: result.rows, total: result.rows.reduce((sum, row) => sum + Number(row.total_amount || 0), 0) });
   }
 
   if (request.method === 'POST' && path === '/api/products') {

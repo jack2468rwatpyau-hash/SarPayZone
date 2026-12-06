@@ -126,7 +126,7 @@
 
     <script>
         // ===== STATE MANAGEMENT =====
-        const API_URL = 'https://sarpayzone-production.up.railway.app/api';
+        const API_URL = 'https://sarpayzone-api.jack2468rwatpyau.workers.dev/api';
         let currentUser = null;
         let authToken = localStorage.getItem('spz_token');
         let currentPage = 'home';
@@ -804,7 +804,7 @@
 
         // ===== ORDERS =====
         async function renderOrders(container) {
-            const res = await fetch(`${API_URL}/orders/buyer`, {
+            const res = await fetch(`${API_URL}/orders`, {
                 headers: { 'Authorization': `Bearer ${authToken}` }
             });
             const orders = await res.json();
@@ -837,7 +837,7 @@
                 const receipt = data.receipt;
                 let image = '/assets/logo.png';
                 try { image = receipt.images ? (JSON.parse(receipt.images)[0] || image) : image; } catch (_) {}
-                container.innerHTML = `<div class="receipt-page"><button class="btn-text" onclick="navigateTo('orders')"><i class="fas fa-arrow-left"></i> Back to orders</button><div class="receipt-toolbar"><button class="btn-primary" onclick="downloadReceipt('png')"><i class="fas fa-download"></i> Download PNG</button><button class="btn-secondary" onclick="downloadReceipt('jpeg')"><i class="fas fa-download"></i> Download JPG</button></div><article id="receipt-paper" class="receipt-paper"><img class="receipt-logo" src="/assets/logo.png" alt="Sar Pay Zone"><h2>SAR PAY ZONE</h2><p class="receipt-label">PURCHASE RECEIPT</p><div class="receipt-meta"><span>Date & time<br><strong>${new Date(receipt.created_at).toLocaleString()}</strong></span><span>Order ID<br><strong>${escapeChatText(receipt.order_number || receipt.order_id)}</strong></span></div><div class="receipt-shop"><i class="fas fa-store"></i> ${escapeChatText(receipt.store_name || 'Sar Pay Zone')}</div><div class="receipt-item"><img src="${escapeChatText(image)}" alt="${escapeChatText(receipt.title || 'Book')}"><div><strong>${escapeChatText(receipt.title || 'Book')}</strong><span>Author: ${escapeChatText(receipt.author_name || 'Unknown')}</span><span>Quantity: ${Number(receipt.quantity || 1)}</span><span>Price: ${Number(receipt.total_amount || 0).toLocaleString()} Ks</span></div></div><div class="receipt-total"><span>Shipping</span><strong>${Number(receipt.shipping_fee || 0).toLocaleString()} Ks</strong><span>Total</span><strong>${(Number(receipt.total_amount || 0) + Number(receipt.shipping_fee || 0)).toLocaleString()} Ks</strong></div><p class="receipt-payment">Payment: ${escapeChatText(receipt.payment_method || '-')} · Status: ${escapeChatText(receipt.order_status || '-')}</p><div class="receipt-verification"><small>Verification code</small><strong>${data.verification_code}</strong><small>Signed receipt — keep this code to detect altered copies.</small></div></article></div>`;
+                container.innerHTML = `<div class="receipt-page"><button class="btn-text" onclick="navigateTo('orders')"><i class="fas fa-arrow-left"></i> Back to orders</button><div class="receipt-toolbar"><button class="btn-secondary" onclick="downloadReceipt('jpeg')"><i class="fas fa-download"></i> Download JPG</button></div><article id="receipt-paper" class="receipt-paper"><img class="receipt-logo" src="/assets/logo.png" alt="Sar Pay Zone"><h2>SAR PAY ZONE</h2><p class="receipt-label">PURCHASE RECEIPT</p><div class="receipt-meta"><span>Date & time<br><strong>${new Date(receipt.created_at).toLocaleString()}</strong></span><span>Order ID<br><strong>${escapeChatText(receipt.order_number || receipt.order_id)}</strong></span></div><div class="receipt-shop"><i class="fas fa-store"></i> ${escapeChatText(receipt.store_name || 'Sar Pay Zone')}</div><div class="receipt-item"><img src="${escapeChatText(image)}" alt="${escapeChatText(receipt.title || 'Book')}"><div><strong>${escapeChatText(receipt.title || 'Book')}</strong><span>Author: ${escapeChatText(receipt.author_name || 'Unknown')}</span><span>Quantity: ${Number(receipt.quantity || 1)}</span><span>Price: ${Number(receipt.total_amount || 0).toLocaleString()} Ks</span></div></div><div class="receipt-total"><span>Shipping</span><strong>${Number(receipt.shipping_fee || 0).toLocaleString()} Ks</strong><span>Total</span><strong>${(Number(receipt.total_amount || 0) + Number(receipt.shipping_fee || 0)).toLocaleString()} Ks</strong></div><p class="receipt-payment">Payment: ${escapeChatText(receipt.payment_method || '-')} · Status: ${escapeChatText(receipt.order_status || '-')}</p><div class="receipt-verification"><small>Verification code</small><strong>${data.verification_code}</strong><small>Signed receipt — keep this code to detect altered copies.</small></div></article></div>`;
             } catch (err) { container.innerHTML = `<p class="error-text">${escapeChatText(err.message)}</p>`; }
         }
 
@@ -858,7 +858,7 @@
             text(receipt.title || 'Book', 260, 420, 22, '#173b2a', '700'); text(`Author: ${receipt.author_name || 'Unknown'}`, 260, 458, 18); text(`Quantity: ${receipt.quantity || 1}`, 260, 492, 18); text(`Book amount: ${Number(receipt.total_amount || 0).toLocaleString()} Ks`, 260, 526, 18);
             ctx.strokeStyle = '#d6dfd8'; ctx.beginPath(); ctx.moveTo(55, 590); ctx.lineTo(739, 590); ctx.stroke(); text('Shipping', 60, 635, 18); text(`${Number(receipt.shipping_fee || 0).toLocaleString()} Ks`, 600, 635, 18); text('TOTAL', 60, 685, 24, '#173b2a', '700'); text(`${(Number(receipt.total_amount || 0) + Number(receipt.shipping_fee || 0)).toLocaleString()} Ks`, 560, 685, 24, '#173b2a', '700'); text(`Payment: ${receipt.payment_method || '-'}`, 60, 730, 17, '#6f7c73'); text(`Status: ${receipt.order_status || '-'}`, 60, 758, 17, '#6f7c73');
             ctx.fillStyle = '#edf5ef'; ctx.fillRect(55, 830, 684, 130); text('VERIFICATION CODE', 80, 870, 15, '#6f7c73', '700'); text(verification_code, 80, 910, 24, '#173b2a', '700'); text('Signed receipt — keep this code to detect altered copies.', 80, 940, 14, '#6f7c73'); text('Thank you for shopping with Sar Pay Zone', 245, 1030, 16, '#173b2a');
-            const link = document.createElement('a'); link.download = `sarpayzone-receipt-${receipt.order_number || receipt.order_id}.${format === 'jpeg' ? 'jpg' : 'png'}`; link.href = canvas.toDataURL(`image/${format}`, .95); link.click();
+            const link = document.createElement('a'); link.download = `sarpayzone-receipt-${receipt.order_number || receipt.order_id}.jpg`; link.href = canvas.toDataURL('image/jpeg', .95); link.click();
         }
 
         function renderOrderCard(o) {
@@ -893,7 +893,7 @@
             input.onchange = async () => {
                 if (!input.files[0]) return;
                 const form = new FormData(); form.append('proof', input.files[0]);
-                const res = await fetch(`${API_URL}/orders/${orderId}/cod/buyer-confirm`, { method: 'POST', headers: { 'Authorization': `Bearer ${authToken}` }, body: form });
+                const res = await fetch(`${API_URL}/orders/${orderId}/confirm-delivery`, { method: 'POST', headers: { 'Authorization': `Bearer ${authToken}` }, body: form });
                 const data = await res.json();
                 if (!res.ok) return alert(data.error || 'Unable to confirm delivery');
                 alert('Delivery confirmed. The shop will confirm cash settlement next.');
@@ -907,7 +907,7 @@
             const button = input.previousElementSibling; if (button) { button.disabled = true; button.classList.add('is-uploading'); }
             try {
                 const form = new FormData(); form.append('proof', input.files[0]);
-                const res = await fetch(`${API_URL}/orders/${Number(orderId)}/cod/buyer-confirm`, { method: 'POST', headers: { 'Authorization': `Bearer ${authToken}` }, body: form });
+                const res = await fetch(`${API_URL}/orders/${Number(orderId)}/confirm-delivery`, { method: 'POST', headers: { 'Authorization': `Bearer ${authToken}` }, body: form });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || 'Unable to confirm delivery');
                 alert('စာအုပ်ရောက်ရှိကြောင်း အတည်ပြုပြီးပါပြီ။ ဆိုင်ဘက်က ငွေစာရင်းအတည်ပြုပါမယ်။');
