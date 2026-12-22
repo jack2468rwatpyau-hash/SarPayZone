@@ -1,0 +1,53 @@
+name: Deploy SarPayZone Worker Staging
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "worker/**"
+      - ".github/workflows/deploy-worker-staging.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build and deploy staging Worker
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm install --no-fund --no-audit
+
+      - name: Build Worker bundle
+        working-directory: worker
+        run: |
+          mkdir -p .deploy
+          npx esbuild src/index.js \
+            --bundle \
+            --format=esm \
+            --platform=neutral \
+            --alias:bcryptjs=$PWD/node_modules/bcryptjs/umd/index.js \
+            --external:crypto \
+            --minify \
+            --outfile=.deploy/worker.min.js
+          node --check .deploy/worker.min.js
+
+      - name: Deploy to Cloudflare staging Worker
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          command: deploy .deploy/worker.min.js --config wrangler.staging.toml
