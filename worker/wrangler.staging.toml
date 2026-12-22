@@ -1,6 +1,7 @@
 name = "sarpayzone-api-staging"
 main = "src/index.js"
 compatibility_date = "2026-11-25"
+account_id = "2e97d38f73fdf0035d191c59e22589d8"
 
 [vars]
 APP_ENV = "staging"
