@@ -1,5 +1,9 @@
 {
   "name": "sarpayzone-api-worker",
   "private": true,
-  "type": "module"
+  "type": "module",
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "esbuild": "^0.28.2"
+  }
 }
