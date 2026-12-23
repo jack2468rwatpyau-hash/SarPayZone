@@ -37,9 +37,7 @@ jobs:
           npx esbuild src/index.js \
             --bundle \
             --format=esm \
-            --platform=neutral \
-            --alias:bcryptjs=$PWD/node_modules/bcryptjs/umd/index.js \
-            --external:crypto \
+            --platform=browser \
             --minify \
             --outfile=.deploy/worker.min.js
           node --check .deploy/worker.min.js
